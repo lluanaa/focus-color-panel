@@ -1,0 +1,218 @@
+import GLib from "gi://GLib";
+import Gio from "gi://Gio";
+import Shell from "gi://Shell";
+
+import { Extension } from "resource:///org/gnome/shell/extensions/extension.js";
+import * as Main from "resource:///org/gnome/shell/ui/main.js";
+
+const SAMPLE_DELAY_MS = 60;
+const SAMPLE_RECHECK_MS = 220;
+const SAMPLE_Y_OFFSET = 4;
+const SAMPLE_X_FRACTIONS = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
+const COLOR_BUCKET_SHIFT = 3;
+const PANEL_ALPHA = 0.95;
+const LIGHT_LUMINANCE_THRESHOLD = 0.6;
+const LIGHT_BACKGROUND_CLASS = "focus-color-panel-light";
+
+Gio._promisify(Shell.Screenshot.prototype, "pick_color", "pick_color_finish");
+
+function dominantColor(colors) {
+  const buckets = new Map();
+  for (const color of colors) {
+    const key = color.map((c) => c >> COLOR_BUCKET_SHIFT).join(",");
+    const bucket = buckets.get(key) ?? [];
+    bucket.push(color);
+    buckets.set(key, bucket);
+  }
+
+  let best = [];
+  for (const bucket of buckets.values()) {
+    if (bucket.length > best.length) best = bucket;
+  }
+
+  return [0, 1, 2].map((i) =>
+    Math.round(best.reduce((sum, color) => sum + color[i], 0) / best.length),
+  );
+}
+
+export default class FocusColorPanel extends Extension {
+  enable() {
+    this._colors = this._loadColors();
+    this._screenshot = new Shell.Screenshot();
+
+    this._originalStyle = Main.panel.get_style();
+    this._style = this._originalStyle;
+    this._applying = false;
+
+    this._generation = 0;
+    this._timeoutIds = new Set();
+
+    this._focusHandlerId = global.display.connect("notify::focus-window", () => {
+      if (Main.overview.visible || Main.overview.animationInProgress) return;
+      this._scheduleUpdate();
+    });
+
+    this._overviewHandlerId = Main.overview.connect("hidden", () =>
+      this._scheduleUpdate(),
+    );
+
+    this._styleHandlerId = Main.panel.connect("notify::style", () =>
+      this._enforceStyle(),
+    );
+
+    this._scheduleUpdate();
+  }
+
+  disable() {
+    this._generation++;
+
+    this._cancelPendingUpdates();
+
+    if (this._focusHandlerId) {
+      global.display.disconnect(this._focusHandlerId);
+      this._focusHandlerId = null;
+    }
+
+    if (this._overviewHandlerId) {
+      Main.overview.disconnect(this._overviewHandlerId);
+      this._overviewHandlerId = null;
+    }
+
+    if (this._styleHandlerId) {
+      Main.panel.disconnect(this._styleHandlerId);
+      this._styleHandlerId = null;
+    }
+
+    Main.panel.remove_style_class_name(LIGHT_BACKGROUND_CLASS);
+    Main.panel.set_style(this._originalStyle);
+
+    this._screenshot = null;
+    this._colors = null;
+  }
+
+  _loadColors() {
+    try {
+      const file = this.dir.get_child("colors.json");
+      const [, bytes] = file.load_contents(null);
+      return JSON.parse(new TextDecoder().decode(bytes));
+    } catch (e) {
+      console.error(`[${this.uuid}] could not read colors.json: ${e.message}`);
+      return {};
+    }
+  }
+
+  _scheduleUpdate() {
+    this._cancelPendingUpdates();
+
+    for (const delay of [SAMPLE_DELAY_MS, SAMPLE_RECHECK_MS]) {
+      const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
+        this._timeoutIds.delete(id);
+        this._updatePanel().catch((e) =>
+          console.error(`[${this.uuid}] update failed: ${e.message}`),
+        );
+        return GLib.SOURCE_REMOVE;
+      });
+      this._timeoutIds.add(id);
+    }
+  }
+
+  _cancelPendingUpdates() {
+    for (const id of this._timeoutIds) GLib.source_remove(id);
+    this._timeoutIds.clear();
+  }
+
+  async _updatePanel() {
+    const generation = ++this._generation;
+    const window = global.display.focus_window;
+
+    if (!window) {
+      this._useFallback();
+      return;
+    }
+
+    const wmClass = window.get_wm_class()?.toLowerCase() ?? null;
+    if (wmClass && wmClass in this._colors) {
+      this._setLightBackground(false);
+      this._applyColor(this._colors[wmClass]);
+      return;
+    }
+
+    if (Main.overview.visible || Main.overview.animationInProgress) return;
+
+    try {
+      const {
+        color: [r, g, b],
+      } = await this._sampleTopEdge(window);
+
+      if (generation !== this._generation) return;
+
+      const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+
+      this._setLightBackground(luminance > LIGHT_LUMINANCE_THRESHOLD);
+      this._applyColor(`rgba(${r}, ${g}, ${b}, ${PANEL_ALPHA})`);
+    } catch (e) {
+      if (generation !== this._generation) return;
+
+      console.error(
+        `[${this.uuid}] sampling failed for "${wmClass}": ${e.message}`,
+      );
+      this._useFallback();
+    }
+  }
+
+  _useFallback() {
+    this._setLightBackground(false);
+    this._applyColor(this._colors.default ?? null);
+  }
+
+  async _sampleTopEdge(window) {
+    const rect = window.get_frame_rect();
+    const y = rect.y + SAMPLE_Y_OFFSET;
+    const points = [];
+
+    for (const fraction of SAMPLE_X_FRACTIONS) {
+      const x = Math.round(rect.x + rect.width * fraction);
+      const color = await this._pickColor(x, y);
+      points.push([color.red, color.green, color.blue]);
+    }
+
+    return { color: dominantColor(points) };
+  }
+
+  async _pickColor(x, y) {
+    const result = await this._screenshot.pick_color(x, y);
+
+    return Array.isArray(result) ? result[result.length - 1] : result;
+  }
+
+  _setLightBackground(isLight) {
+    if (isLight) Main.panel.add_style_class_name(LIGHT_BACKGROUND_CLASS);
+    else Main.panel.remove_style_class_name(LIGHT_BACKGROUND_CLASS);
+  }
+
+  _applyColor(color) {
+    this._style = color ? `background-color: ${color};` : this._originalStyle;
+    this._setPanelStyle(this._style);
+  }
+
+  _setPanelStyle(style) {
+    this._applying = true;
+    try {
+      Main.panel.set_style(style);
+    } finally {
+      this._applying = false;
+    }
+  }
+
+  _enforceStyle() {
+    if (this._applying) return;
+
+    if (this._style === this._originalStyle) return;
+
+    if (Main.overview.visible || Main.overview.animationInProgress) return;
+
+    if (Main.panel.get_style() === this._style) return;
+
+    this._setPanelStyle(this._style);
+  }
+}

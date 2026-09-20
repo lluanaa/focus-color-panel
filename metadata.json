@@ -1,0 +1,7 @@
+{
+  "uuid": "focus-color-panel@lluanaa.github.io",
+  "name": "Focus Color Panel",
+  "description": "Tints the top panel with a color that depends on the focused application.",
+  "shell-version": ["49"],
+  "url": "https://github.com/lluanaa/focus-color-panel"
+}
