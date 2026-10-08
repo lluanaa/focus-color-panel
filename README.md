@@ -54,6 +54,14 @@ focus the app you want, and run:
 global.display.focus_window.get_wm_class()
 ```
 
+## Privacy
+
+On each focus change, the extension reads 9 individual pixels along the top
+edge of the focused window (via `Shell.Screenshot.pick_color`) to compute an
+average color. It never takes or stores a screenshot, writes image data to
+disk, or sends anything over the network. The sampled pixels only live in
+memory for the few milliseconds it takes to compute the panel color.
+
 ## Notes
 
 - If you use Blur my Shell, disable its panel blur while testing, or use

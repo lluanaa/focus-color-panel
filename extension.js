@@ -8,11 +8,12 @@ import * as Main from "resource:///org/gnome/shell/ui/main.js";
 const SAMPLE_DELAY_MS = 60;
 const SAMPLE_RECHECK_MS = 220;
 const SAMPLE_Y_OFFSET = 4;
-const SAMPLE_X_FRACTIONS = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
+const SAMPLE_X_FRACTIONS = [0.1, 0.3, 0.5, 0.7, 0.9];
 const COLOR_BUCKET_SHIFT = 3;
 const PANEL_ALPHA = 0.95;
 const LIGHT_LUMINANCE_THRESHOLD = 0.6;
 const LIGHT_BACKGROUND_CLASS = "focus-color-panel-light";
+const DARK_BACKGROUND_CLASS = "focus-color-panel-dark";
 
 Gio._promisify(Shell.Screenshot.prototype, "pick_color", "pick_color_finish");
 
@@ -37,7 +38,8 @@ function dominantColor(colors) {
 
 export default class FocusColorPanel extends Extension {
   enable() {
-    this._colors = this._loadColors();
+    this._settings = this.getSettings();
+    this._colors = this._settings.get_value("colors").deep_unpack();
     this._screenshot = new Shell.Screenshot();
 
     this._originalStyle = Main.panel.get_style();
@@ -47,10 +49,13 @@ export default class FocusColorPanel extends Extension {
     this._generation = 0;
     this._timeoutIds = new Set();
 
-    this._focusHandlerId = global.display.connect("notify::focus-window", () => {
-      if (Main.overview.visible || Main.overview.animationInProgress) return;
-      this._scheduleUpdate();
-    });
+    this._focusHandlerId = global.display.connect(
+      "notify::focus-window",
+      () => {
+        if (Main.overview.visible || Main.overview.animationInProgress) return;
+        this._scheduleUpdate();
+      },
+    );
 
     this._overviewHandlerId = Main.overview.connect("hidden", () =>
       this._scheduleUpdate(),
@@ -84,21 +89,12 @@ export default class FocusColorPanel extends Extension {
     }
 
     Main.panel.remove_style_class_name(LIGHT_BACKGROUND_CLASS);
+    Main.panel.remove_style_class_name(DARK_BACKGROUND_CLASS);
     Main.panel.set_style(this._originalStyle);
 
     this._screenshot = null;
+    this._settings = null;
     this._colors = null;
-  }
-
-  _loadColors() {
-    try {
-      const file = this.dir.get_child("colors.json");
-      const [, bytes] = file.load_contents(null);
-      return JSON.parse(new TextDecoder().decode(bytes));
-    } catch (e) {
-      console.error(`[${this.uuid}] could not read colors.json: ${e.message}`);
-      return {};
-    }
   }
 
   _scheduleUpdate() {
@@ -142,7 +138,7 @@ export default class FocusColorPanel extends Extension {
     try {
       const {
         color: [r, g, b],
-      } = await this._sampleTopEdge(window);
+      } = await this._sampleTopEdge(window, generation);
 
       if (generation !== this._generation) return;
 
@@ -165,29 +161,32 @@ export default class FocusColorPanel extends Extension {
     this._applyColor(this._colors.default ?? null);
   }
 
-  async _sampleTopEdge(window) {
+  async _sampleTopEdge(window, generation) {
+    const screenshot = this._screenshot;
     const rect = window.get_frame_rect();
     const y = rect.y + SAMPLE_Y_OFFSET;
     const points = [];
 
     for (const fraction of SAMPLE_X_FRACTIONS) {
+      if (generation !== this._generation) throw new Error("cancelled");
+
       const x = Math.round(rect.x + rect.width * fraction);
-      const color = await this._pickColor(x, y);
+      const result = await screenshot.pick_color(x, y);
+      const color = Array.isArray(result) ? result[result.length - 1] : result;
       points.push([color.red, color.green, color.blue]);
     }
 
     return { color: dominantColor(points) };
   }
 
-  async _pickColor(x, y) {
-    const result = await this._screenshot.pick_color(x, y);
-
-    return Array.isArray(result) ? result[result.length - 1] : result;
-  }
-
   _setLightBackground(isLight) {
-    if (isLight) Main.panel.add_style_class_name(LIGHT_BACKGROUND_CLASS);
-    else Main.panel.remove_style_class_name(LIGHT_BACKGROUND_CLASS);
+    if (isLight) {
+      Main.panel.add_style_class_name(LIGHT_BACKGROUND_CLASS);
+      Main.panel.remove_style_class_name(DARK_BACKGROUND_CLASS);
+    } else {
+      Main.panel.add_style_class_name(DARK_BACKGROUND_CLASS);
+      Main.panel.remove_style_class_name(LIGHT_BACKGROUND_CLASS);
+    }
   }
 
   _applyColor(color) {

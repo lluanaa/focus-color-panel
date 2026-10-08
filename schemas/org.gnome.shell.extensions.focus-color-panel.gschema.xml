@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.focus-color-panel" path="/org/gnome/shell/extensions/focus-color-panel/">
+    <key name="colors" type="a{ss}">
+      <default>{'default': 'transparent'}</default>
+    </key>
+  </schema>
+</schemalist>
