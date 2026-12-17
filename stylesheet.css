@@ -1,12 +1,11 @@
 #panel.focus-color-panel-light .panel-button,
 #panel.focus-color-panel-light .panel-button .clock,
 #panel.focus-color-panel-light .panel-button .system-status-icon {
-    color: #1e1e1e;
+  color: #333333;
 }
 
 #panel.focus-color-panel-dark .panel-button,
 #panel.focus-color-panel-dark .panel-button .clock,
 #panel.focus-color-panel-dark .panel-button .system-status-icon {
-    color: #f4f4f4;
+  color: #f4f4f4;
 }
-
