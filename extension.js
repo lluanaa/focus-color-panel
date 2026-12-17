@@ -1,5 +1,4 @@
 import GLib from "gi://GLib";
-import Gio from "gi://Gio";
 import Shell from "gi://Shell";
 import Meta from "gi://Meta";
 
@@ -15,8 +14,6 @@ const PANEL_ALPHA = 0.95;
 const LIGHT_LUMINANCE_THRESHOLD = 0.6;
 const LIGHT_BACKGROUND_CLASS = "focus-color-panel-light";
 const DARK_BACKGROUND_CLASS = "focus-color-panel-dark";
-
-Gio._promisify(Shell.Screenshot.prototype, "pick_color", "pick_color_finish");
 
 function dominantColor(colors) {
   const buckets = new Map();
@@ -52,8 +49,7 @@ export default class FocusColorPanel extends Extension {
       this._scheduleUpdate();
     });
 
-    this._originalStyle = Main.panel.get_style();
-    this._style = this._originalStyle;
+    this._style = null;
     this._applying = false;
 
     this._generation = 0;
@@ -115,7 +111,7 @@ export default class FocusColorPanel extends Extension {
 
     Main.panel.remove_style_class_name(LIGHT_BACKGROUND_CLASS);
     Main.panel.remove_style_class_name(DARK_BACKGROUND_CLASS);
-    Main.panel.set_style(this._originalStyle);
+    Main.panel.set_style(null);
 
     this._screenshot = null;
     this._settings = null;
@@ -244,7 +240,7 @@ export default class FocusColorPanel extends Extension {
   }
 
   _applyColor(color) {
-    this._style = color ? `background-color: ${color};` : this._originalStyle;
+    this._style = color ? `background-color: ${color};` : null;
     this._setPanelStyle(this._style);
   }
 
@@ -260,7 +256,7 @@ export default class FocusColorPanel extends Extension {
   _enforceStyle() {
     if (this._applying) return;
 
-    if (this._style === this._originalStyle) return;
+    if (this._style === null) return;
 
     if (Main.overview.visible || Main.overview.animationInProgress) return;
 
