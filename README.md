@@ -2,6 +2,8 @@
 
 A GNOME Shell extension that tints the top panel to match the focused window.
 
+![Top panel matching the Firefox window](screenshots/panel.png)
+
 Supports GNOME Shell 49.
 
 ## Install from source
@@ -36,6 +38,8 @@ from the list and pick a color.
 
 You can also choose the panel color for when the primary monitor has no open
 window.
+
+![Choosing a fixed color in the preferences](screenshots/preferences.png)
 
 ## Privacy
 
