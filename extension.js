@@ -1,6 +1,7 @@
 import GLib from "gi://GLib";
 import Gio from "gi://Gio";
 import Shell from "gi://Shell";
+import Meta from "gi://Meta";
 
 import { Extension } from "resource:///org/gnome/shell/extensions/extension.js";
 import * as Main from "resource:///org/gnome/shell/ui/main.js";
@@ -49,6 +50,11 @@ export default class FocusColorPanel extends Extension {
     this._generation = 0;
     this._timeoutIds = new Set();
 
+    this._monitorHandlerId = global.display.connect(
+      "window-entered-monitor",
+      () => this._scheduleUpdate(),
+    );
+
     this._focusHandlerId = global.display.connect(
       "notify::focus-window",
       () => {
@@ -88,6 +94,11 @@ export default class FocusColorPanel extends Extension {
       this._styleHandlerId = null;
     }
 
+    if (this._monitorHandlerId) {
+      global.display.disconnect(this._monitorHandlerId);
+      this._monitorHandlerId = null;
+    }
+
     Main.panel.remove_style_class_name(LIGHT_BACKGROUND_CLASS);
     Main.panel.remove_style_class_name(DARK_BACKGROUND_CLASS);
     Main.panel.set_style(this._originalStyle);
@@ -95,6 +106,19 @@ export default class FocusColorPanel extends Extension {
     this._screenshot = null;
     this._settings = null;
     this._colors = null;
+  }
+
+  _getTargetWindow() {
+    const primary = Main.layoutManager.primaryIndex;
+    const focused = global.display.focus_window;
+    if (focused?.get_monitor() === primary) return focused;
+
+    const workspace = global.workspace_manager.get_active_workspace();
+    return (
+      global.display
+        .get_tab_list(Meta.TabList.NORMAL, workspace)
+        .find((w) => w.get_monitor() === primary && !w.minimized) ?? null
+    );
   }
 
   _scheduleUpdate() {
@@ -119,7 +143,7 @@ export default class FocusColorPanel extends Extension {
 
   async _updatePanel() {
     const generation = ++this._generation;
-    const window = global.display.focus_window;
+    const window = this._getTargetWindow();
 
     if (!window) {
       this._useFallback();
@@ -136,11 +160,11 @@ export default class FocusColorPanel extends Extension {
     if (Main.overview.visible || Main.overview.animationInProgress) return;
 
     try {
-      const {
-        color: [r, g, b],
-      } = await this._sampleTopEdge(window, generation);
+      const color = await this._sampleTopEdge(window, generation);
 
-      if (generation !== this._generation) return;
+      if (generation !== this._generation || !color) return;
+
+      const [r, g, b] = color;
 
       const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
 
@@ -171,12 +195,21 @@ export default class FocusColorPanel extends Extension {
       if (generation !== this._generation) throw new Error("cancelled");
 
       const x = Math.round(rect.x + rect.width * fraction);
+      const monitor = Main.layoutManager.primaryMonitor;
+      if (
+        !monitor ||
+        x < monitor.x ||
+        x >= monitor.x + monitor.width ||
+        y < monitor.y ||
+        y >= monitor.y + monitor.height
+      )
+        continue;
       const result = await screenshot.pick_color(x, y);
       const color = Array.isArray(result) ? result[result.length - 1] : result;
       points.push([color.red, color.green, color.blue]);
     }
 
-    return { color: dominantColor(points) };
+    return points.length > 0 ? dominantColor(points) : null;
   }
 
   _setLightBackground(isLight) {
