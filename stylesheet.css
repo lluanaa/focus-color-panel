@@ -9,3 +9,11 @@
 #panel.focus-color-panel-dark .panel-button .system-status-icon {
   color: #f4f4f4;
 }
+
+#panel.focus-color-panel-light .workspace-dot {
+  background-color: #333333;
+}
+
+#panel.focus-color-panel-dark .workspace-dot {
+  background-color: #f4f4f4;
+}
