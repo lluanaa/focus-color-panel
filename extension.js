@@ -37,11 +37,20 @@ function dominantColor(colors) {
   );
 }
 
+function isLight([r, g, b]) {
+  const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  return luminance > LIGHT_LUMINANCE_THRESHOLD;
+}
 export default class FocusColorPanel extends Extension {
   enable() {
     this._settings = this.getSettings();
     this._colors = this._settings.get_value("colors").deep_unpack();
     this._screenshot = new Shell.Screenshot();
+
+    this._settingsHandlerId = this._settings.connect("changed::colors", () => {
+      this._colors = this._settings.get_value("colors").deep_unpack();
+      this._scheduleUpdate();
+    });
 
     this._originalStyle = Main.panel.get_style();
     this._style = this._originalStyle;
@@ -78,6 +87,11 @@ export default class FocusColorPanel extends Extension {
     this._generation++;
 
     this._cancelPendingUpdates();
+
+    if (this._settingsHandlerId) {
+      this._settings.disconnect(this._settingsHandlerId);
+      this._settingsHandlerId = null;
+    }
 
     if (this._focusHandlerId) {
       global.display.disconnect(this._focusHandlerId);
@@ -150,10 +164,11 @@ export default class FocusColorPanel extends Extension {
       return;
     }
 
-    const wmClass = window.get_wm_class()?.toLowerCase() ?? null;
-    if (wmClass && wmClass in this._colors) {
-      this._setLightBackground(false);
-      this._applyColor(this._colors[wmClass]);
+    const appId = Shell.WindowTracker.get_default()
+      .get_window_app(window)
+      ?.get_id();
+    if (appId && appId in this._colors) {
+      this._applyOverride(this._colors[appId]);
       return;
     }
 
@@ -166,23 +181,29 @@ export default class FocusColorPanel extends Extension {
 
       const [r, g, b] = color;
 
-      const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-
-      this._setLightBackground(luminance > LIGHT_LUMINANCE_THRESHOLD);
+      this._setLightBackground(isLight(color));
       this._applyColor(`rgba(${r}, ${g}, ${b}, ${PANEL_ALPHA})`);
     } catch (e) {
       if (generation !== this._generation) return;
 
       console.error(
-        `[${this.uuid}] sampling failed for "${wmClass}": ${e.message}`,
+        `[${this.uuid}] sampling failed for "${appId}": ${e.message}`,
       );
       this._useFallback();
     }
   }
 
   _useFallback() {
-    this._setLightBackground(false);
-    this._applyColor(this._colors.default ?? null);
+    this._applyOverride(this._colors.default ?? null);
+  }
+
+  _applyOverride(color) {
+    this._applyColor(color);
+
+    const { red, green, blue } = Main.panel
+      .get_theme_node()
+      .get_background_color();
+    this._setLightBackground(isLight([red, green, blue]));
   }
 
   async _sampleTopEdge(window, generation) {
