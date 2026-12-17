@@ -2,7 +2,6 @@ import Adw from "gi://Adw";
 import Gdk from "gi://Gdk";
 import Gio from "gi://Gio";
 import GLib from "gi://GLib";
-import GObject from "gi://GObject";
 import Gtk from "gi://Gtk";
 
 import { ExtensionPreferences } from "resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js";
@@ -48,7 +47,8 @@ export default class FocusColorPanelPreferences extends ExtensionPreferences {
       row.add_prefix(
         new Gtk.Image({
           gicon:
-            app?.get_icon() ?? new Gio.ThemedIcon({ name: "application-x-executable" }),
+            app?.get_icon() ??
+            new Gio.ThemedIcon({ name: "application-x-executable" }),
           pixel_size: 32,
         }),
       );
@@ -76,35 +76,27 @@ export default class FocusColorPanelPreferences extends ExtensionPreferences {
       appsGroup.add(row);
     };
 
-    const model = new Gio.ListStore({ item_type: Gio.AppInfo.$gtype });
-    model.splice(0, 0, apps);
-
     const addRow = new Adw.ComboRow({
       title: "Add App",
-      model,
+      model: Gtk.StringList.new([
+        "Choose…",
+        ...apps.map((app) => app.get_display_name()),
+      ]),
       enable_search: true,
       search_match_mode: Gtk.StringFilterMatchMode.SUBSTRING,
-      expression: new Gtk.ClosureExpression(
-        GObject.TYPE_STRING,
-        (app) => app.get_display_name(),
-        null,
-      ),
+      expression: Gtk.PropertyExpression.new(Gtk.StringObject, null, "string"),
     });
-    const addButton = new Gtk.Button({
-      icon_name: "list-add-symbolic",
-      tooltip_text: "Add",
-      valign: Gtk.Align.CENTER,
-      css_classes: ["flat"],
-    });
-    addButton.connect("clicked", () => {
-      const id = addRow.selected_item?.get_id();
+    addRow.connect("notify::selected", () => {
+      if (addRow.selected === 0) return;
+
+      const id = apps[addRow.selected - 1]?.get_id();
+      addRow.selected = 0;
       if (!id || id in colors) return;
 
       colors[id] = NEW_APP_COLOR;
       save();
       addAppRow(id);
     });
-    addRow.add_suffix(addButton);
     appsGroup.add(addRow);
 
     for (const id of Object.keys(colors)) {
